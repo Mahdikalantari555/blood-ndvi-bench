@@ -1,0 +1,5 @@
+Package {
+    name: "blood_ndvi_bench"
+    version: "0.1.0"
+    entry: "blood_ndvi_bench.main"
+}

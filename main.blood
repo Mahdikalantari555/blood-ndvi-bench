@@ -1,0 +1,74 @@
+namespace blood_ndvi_bench
+
+@derive(Copy)
+pub struct Stats {
+    pub count: u64,
+    pub valid: u64,
+    pub mean: f64,
+    pub min: f64,
+    pub max: f64,
+    pub sum: f64,
+}
+
+priv fn u16le(bytes: [u8], i: u64) -> f64 {
+    let lo = bytes[i * 2].to_u64()
+    let hi = bytes[i * 2 + 1].to_u64()
+    (lo + hi * 256).to_f64()
+}
+
+// NDVI over raw little-endian uint16 Sentinel-2 bands.
+// Reflectance scale cancels in the ratio, so DN values are used directly.
+// Pixels with nir + red == 0 are invalid and excluded explicitly.
+pub fn ndvi_stats(red: [u8], nir: [u8]) -> Stats {
+    let count = red.len() / 2
+    let valid: u64 = 0
+    let sum: f64 = 0.0
+    let min: f64 = 1.0
+    let max: f64 = -1.0
+    for i in 0..count {
+        let r = u16le(red, i)
+        let n = u16le(nir, i)
+        let denom = n + r
+        if denom > 0.0 {
+            let v = (n - r) / denom
+            valid += 1
+            sum += v
+            if v < min {
+                min = v
+            }
+            if v > max {
+                max = v
+            }
+        }
+    }
+    let mean = if valid > 0 { sum / valid.to_f64() } else { 0.0 }
+    Stats { count, valid, mean, min, max, sum }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let red_path = if args.len() > 0 { args[0] } else { "data/red.u16le.raw" }
+        let nir_path = if args.len() > 1 { args[1] } else { "data/nir08.u16le.raw" }
+        let red = std.sys.Fs.read(red_path)?
+        let nir = std.sys.Fs.read(nir_path)?
+        let repeat = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 1 } else { 1 }
+        let s = ndvi_stats(red, nir)
+        for _i in 1..repeat {
+            s = ndvi_stats(red, nir)
+        }
+        std.sys.Stdio.write_out("{\"count\":${s.count},\"valid\":${s.valid},\"mean\":${s.mean},\"min\":${s.min},\"max\":${s.max},\"sum\":${s.sum}}\n")?
+    }
+}
+
+test "ndvi stats on tiny raw bands" {
+    // red = [100, 0], nir = [300, 0] -> NDVI = [0.5, invalid]
+    let red: Vec<u8> = [100, 0, 0, 0]
+    let nir: Vec<u8> = [44, 1, 0, 0]
+    let s = ndvi_stats(red, nir)
+    assert s.count == 2
+    assert s.valid == 1
+    assert s.mean == 0.5
+    assert s.min == 0.5
+    assert s.max == 0.5
+}
